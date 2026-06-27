@@ -13,6 +13,47 @@ This folder contains simple helper tools for working with video through Python a
 tools/ffmpeg-npm/node_modules/@ffmpeg-installer/win32-x64/ffmpeg.exe
 ```
 
+## Linux setup
+
+On Linux, install FFmpeg through your distribution package manager:
+
+```bash
+# Debian / Ubuntu
+sudo apt update
+sudo apt install ffmpeg
+
+# Fedora
+sudo dnf install ffmpeg
+
+# Arch Linux
+sudo pacman -S ffmpeg
+```
+
+Check that both FFmpeg and FFprobe are available:
+
+```bash
+ffmpeg -version
+ffprobe -version
+```
+
+Then update the `ffmpeg` field in `video_transform.json`, `video_splitter.json`, or any custom setup JSON. If FFmpeg is in `PATH`, this is enough:
+
+```json
+"ffmpeg": "ffmpeg"
+```
+
+You can also use the full path, for example:
+
+```json
+"ffmpeg": "/usr/bin/ffmpeg"
+```
+
+For `video_analyze.py`, the optional `ffprobe` mode also expects `ffprobe` to be available from `PATH`:
+
+```bash
+ANALYZE_USE_FFPROBE=1 python video_analyze.py
+```
+
 The tools are prepared for everyday work with unusual file names: spaces, diacritics, apostrophes, dashes, various symbols, or emoji in video names. Paths are passed to FFmpeg as separate arguments, not as manually concatenated command text, so names such as `Step Into the Magic of Venice’s Secret Festival! - AI Short Film.mp4` or `xBeyond the Black Mirrors ✨ A Steampunk Fairytale.mp4` are fine.
 
 ## video_analyze.py
