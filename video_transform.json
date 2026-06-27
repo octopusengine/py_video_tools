@@ -1,0 +1,27 @@
+{
+  "source_dir": "src",
+  "output_dir": "new",
+  "input_prefix": "y",
+  "output_extension": ".mp4",
+  "overwrite": false,
+  "ffmpeg": "tools/ffmpeg-npm/node_modules/@ffmpeg-installer/win32-x64/ffmpeg.exe",
+  "video": {
+    "codec": "libx264",
+    "preset": "fast",
+    "crf": 26,
+    "pixel_format": "yuv420p",
+    "profile": "high",
+    "extra_args": []
+  },
+  "audio": {
+    "codec": "aac",
+    "bitrate": "128k",
+    "channels": 2,
+    "sample_rate": 44100,
+    "extra_args": []
+  },
+  "container": {
+    "movflags": "+faststart",
+    "extra_args": []
+  }
+}

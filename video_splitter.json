@@ -1,0 +1,17 @@
+{
+  "source_dir": "src_split",
+  "output_dir": "new_split",
+  "parts": 3,
+  "overwrite": false,
+  "ffmpeg": "tools/ffmpeg-npm/node_modules/@ffmpeg-installer/win32-x64/ffmpeg.exe",
+  "input_files": [],
+  "video_extensions": [
+    ".mp4",
+    ".mov",
+    ".m4v",
+    ".mkv",
+    ".avi",
+    ".webm",
+    ".wmv"
+  ]
+}
