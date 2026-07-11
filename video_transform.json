@@ -1,7 +1,7 @@
 {
   "source_dir": "src",
   "output_dir": "new",
-  "input_prefix": "y",
+  "input_prefix": "",
   "output_extension": ".mp4",
   "overwrite": false,
   "ffmpeg": "tools/ffmpeg-npm/node_modules/@ffmpeg-installer/win32-x64/ffmpeg.exe",
@@ -10,6 +10,7 @@
     "preset": "fast",
     "crf": 26,
     "pixel_format": "yuv420p",
+    "max_resolution": "4k",
     "profile": "high",
     "extra_args": []
   },

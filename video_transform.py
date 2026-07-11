@@ -16,6 +16,8 @@ from typing import Any
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_SETUP = BASE_DIR / "video_transform.json"
 TEMP_DIR_NAME = "_tmp"
+MAX_4K_WIDTH = 3840
+MAX_4K_HEIGHT = 2160
 
 
 def load_setup(path: Path) -> dict[str, Any]:
@@ -54,7 +56,66 @@ def string_args(values: list[Any]) -> list[str]:
     return [str(value) for value in values]
 
 
-def build_ffmpeg_command(source: Path, target: Path, setup: dict[str, Any]) -> list[str]:
+def parse_video_dimensions(line: str) -> tuple[int, int] | None:
+    match = re.search(r"\b(\d{2,5})x(\d{2,5})\b", line)
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
+def configured_max_resolution(video: dict[str, Any]) -> tuple[int, int] | None:
+    value = video.get("max_resolution")
+    if value in {None, False, ""}:
+        return None
+
+    if isinstance(value, (int, float)) and int(value) == 4:
+        return MAX_4K_WIDTH, MAX_4K_HEIGHT
+
+    text = str(value).strip().lower()
+    if text in {"source", "original", "preserve", "keep", "none", "off"}:
+        return None
+    if text in {"4", "4k", "uhd", "2160p"}:
+        return MAX_4K_WIDTH, MAX_4K_HEIGHT
+
+    match = re.fullmatch(r"(\d{2,5})x(\d{2,5})", text)
+    if match:
+        return int(match.group(1)), int(match.group(2))
+
+    raise ValueError(
+        'Neplatna hodnota video.max_resolution. Pouzij napr. "4k", "3840x2160", '
+        '"source" nebo polozku vynech.'
+    )
+
+
+def fitted_resolution(width: int, height: int, cap: tuple[int, int]) -> tuple[int, int] | None:
+    cap_long = max(cap)
+    cap_short = min(cap)
+    source_long = max(width, height)
+    source_short = min(width, height)
+    if source_long <= cap_long and source_short <= cap_short:
+        return None
+
+    scale = min(cap_long / source_long, cap_short / source_short)
+    target_width = max(2, int(width * scale) // 2 * 2)
+    target_height = max(2, int(height * scale) // 2 * 2)
+    return target_width, target_height
+
+
+def planned_video_resolution(setup: dict[str, Any], source_info: dict[str, Any] | None) -> tuple[int, int] | None:
+    video = setup_value(setup, "video", {})
+    cap = configured_max_resolution(video)
+    dimensions = source_info.get("dimensions") if source_info else None
+    if not cap or not dimensions:
+        return None
+    return fitted_resolution(dimensions[0], dimensions[1], cap)
+
+
+def build_ffmpeg_command(
+    source: Path,
+    target: Path,
+    setup: dict[str, Any],
+    source_info: dict[str, Any] | None = None,
+) -> list[str]:
     video = setup_value(setup, "video", {})
     audio = setup_value(setup, "audio", {})
     container = setup_value(setup, "container", {})
@@ -94,6 +155,9 @@ def build_ffmpeg_command(source: Path, target: Path, setup: dict[str, Any]) -> l
         str(audio.get("sample_rate", 44100)),
     ]
 
+    target_resolution = planned_video_resolution(setup, source_info)
+    if target_resolution:
+        command.extend(["-vf", f"scale={target_resolution[0]}:{target_resolution[1]}"])
     if video.get("profile"):
         command.extend(["-profile:v", str(video["profile"])])
     command.extend(string_args(video.get("extra_args", [])))
@@ -154,6 +218,7 @@ def probe_media_info(ffmpeg_name: str, path: Path) -> dict[str, Any]:
     return {
         "duration": parse_ffmpeg_duration(text),
         "video": media_stream_summary(video_line, "Video"),
+        "dimensions": parse_video_dimensions(video_line),
         "audio": media_stream_summary(audio_line, "Audio"),
     }
 
@@ -168,7 +233,8 @@ def media_stream_summary(line: str, kind: str) -> str:
     codec = parts[0] if parts else "-"
 
     if kind == "Video":
-        resolution = next((match.group(0) for part in parts if (match := re.search(r"\b\d{2,5}x\d{2,5}\b", part))), "-")
+        dimensions = parse_video_dimensions(payload)
+        resolution = f"{dimensions[0]}x{dimensions[1]}" if dimensions else "-"
         fps = next((match.group(1) for part in parts if (match := re.search(r"(\d+(?:\.\d+)?)\s*fps\b", part))), "")
         fps_text = f", {fps} fps" if fps else ""
         return f"video: {codec}, {resolution}{fps_text}"
@@ -187,12 +253,23 @@ def media_stream_summary(line: str, kind: str) -> str:
     return f"audio: {codec}" + (f", {details}" if details else "")
 
 
-def planned_result_summary(target: Path, setup: dict[str, Any]) -> tuple[str, str]:
+def planned_result_summary(
+    target: Path,
+    setup: dict[str, Any],
+    source_info: dict[str, Any] | None = None,
+) -> tuple[str, str]:
     video = setup_value(setup, "video", {})
     audio = setup_value(setup, "audio", {})
     container = setup_value(setup, "container", {})
     overwrite = "ano" if bool(setup_value(setup, "overwrite", False)) else "ne"
-    line1 = f"Vysledek: {target.name} | obraz jako zdroj | prepsat: {overwrite}"
+    target_resolution = planned_video_resolution(setup, source_info)
+    if target_resolution:
+        image_text = f"obraz zmensit na {target_resolution[0]}x{target_resolution[1]}"
+    elif configured_max_resolution(video):
+        image_text = "obraz jako zdroj, max 4K"
+    else:
+        image_text = "obraz jako zdroj"
+    line1 = f"Vysledek: {target.name} | {image_text} | prepsat: {overwrite}"
     line2 = (
         "  video: "
         f"{video.get('codec', 'libx264')}, crf {video.get('crf', 20)}, "
@@ -210,7 +287,7 @@ def print_conversion_info(source: Path, target: Path, setup: dict[str, Any], inf
     duration_text = format_time(duration) if duration else "??:??:??"
     print(f"Zdroj: {source.name} | {human_size(source.stat().st_size)} | {duration_text}")
     print(f"  {info.get('video', 'video: -')} | {info.get('audio', 'audio: -')}")
-    for line in planned_result_summary(target, setup):
+    for line in planned_result_summary(target, setup, info):
         print(line)
 
 
@@ -611,7 +688,7 @@ def convert_one(source: Path, target: Path, setup: dict[str, Any], dry_run: bool
     temp_dir = target.parent / TEMP_DIR_NAME
     temp_dir.mkdir(parents=True, exist_ok=True)
     temp_source = temp_dir / f"dry_input{source.suffix.lower()}"
-    command = build_ffmpeg_command(temp_source, target, setup)
+    command = build_ffmpeg_command(temp_source, target, setup, source_info)
     print(f"KONVERZE: {source.name} -> {target.name}")
     if dry_run:
         print("  " + subprocess.list2cmdline(command))
@@ -622,7 +699,7 @@ def convert_one(source: Path, target: Path, setup: dict[str, Any], dry_run: bool
 
     total_seconds = media_duration_seconds(source) or source_info.get("duration")
     temp_source, used_hardlink = make_temp_source(source, temp_dir)
-    command = build_ffmpeg_command(temp_source, target, setup)
+    command = build_ffmpeg_command(temp_source, target, setup, source_info)
     process: subprocess.Popen[str] | None = None
     try:
         process = subprocess.Popen(
@@ -664,7 +741,10 @@ def convert_one(source: Path, target: Path, setup: dict[str, Any], dry_run: bool
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Prevede soubory x* ze slozky src do MP4 + H.264/AVC + AAC a ulozi je bez prefixu x."
+        description=(
+            "Prevede soubory podle input_prefix z nastavovaciho JSONu do MP4 + H.264/AVC + AAC "
+            "a ulozi je bez tohoto prefixu. Prazdny input_prefix zpracuje vsechny soubory."
+        )
     )
     parser.add_argument(
         "setup",
@@ -696,7 +776,10 @@ def main() -> int:
     config_base_dir = setup_path.parent
     source_dir = resolve_from_base(setup_value(setup, "source_dir", "src"), config_base_dir)
     output_dir = resolve_from_base(setup_value(setup, "output_dir", "new"), config_base_dir)
-    prefix = str(setup_value(setup, "input_prefix", "x"))
+    if "input_prefix" not in setup:
+        print('CHYBA: v nastaveni chybi povinna polozka "input_prefix".', file=sys.stderr)
+        return 1
+    prefix = str(setup["input_prefix"])
     extension = str(setup_value(setup, "output_extension", ".mp4"))
     ffmpeg_name = str(setup_value(setup, "ffmpeg", "ffmpeg"))
     ffmpeg_path = resolve_from_base(ffmpeg_name, config_base_dir) if any(mark in ffmpeg_name for mark in ("\\", "/")) else Path(ffmpeg_name)
@@ -712,6 +795,7 @@ def main() -> int:
     setup["ffmpeg"] = ffmpeg_command
     print(f"Nastaveni: {setup_path}")
     print(f"FFmpeg: {ffmpeg_command}")
+    print(f"Prefix vstupu: {prefix!r}" if prefix else "Prefix vstupu: prazdny (vsechny soubory)")
     if args.self_test_only:
         if ffmpeg_self_test(ffmpeg_command, output_dir):
             print("OK: ffmpeg self-test prosel.")
@@ -722,7 +806,8 @@ def main() -> int:
 
     sources = prefixed_sources(source_dir, prefix)
     if not sources:
-        print(f"Nenalezeny zadne soubory {source_dir / (prefix + '*')}.")
+        pattern = source_dir / (prefix + "*") if prefix else source_dir / "*"
+        print(f"Nenalezeny zadne soubory {pattern} podle input_prefix v nastaveni.")
         return 0
 
     ok = True
